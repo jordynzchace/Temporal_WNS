@@ -1,0 +1,294 @@
+---
+title: "*`r params$species_name`* (`r params$species_code`)"
+output:
+  pdf_document:
+    toc: false
+    number_sections: false
+    fig_caption: false
+    latex_engine: xelatex
+geometry: margin=0.75in
+fontsize: 10pt
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{float}
+  - \usepackage{caption}
+  - \usepackage{array}
+  - \usepackage{xcolor}
+  - \usepackage{colortbl}
+  - \usepackage{tabu}
+  - \usepackage{longtable}
+  - \captionsetup{font=small, labelfont=bf}
+  - \pagenumbering{gobble}
+  - \usepackage{titling}
+  - \setlength{\droptitle}{-2em}
+  - \posttitle{\par\end{center}\vspace{-1em}}
+  - \predate{}\date{}\postdate{}
+params:
+  species_name: "Species name"
+  species_code: "SPP"
+  vcf_path: null
+  meanQ_dir: null
+  plot_dir: null
+  k_range: 10
+  best_k: null
+  chooseK_note: null
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo      = FALSE,
+  warning   = FALSE,
+  message   = FALSE, # was FALSE
+  results   = "hide",
+  fig.pos   = "H",
+  out.extra = ""
+)
+
+suppressPackageStartupMessages({
+  library(dartRverse)
+  library(ggplot2)
+  library(tidyr)
+  library(dplyr)
+  library(stringr)
+  library(patchwork)
+  library(viridis)
+  library(tigris)
+  library(sf)
+  library(knitr)
+  library(kableExtra)
+})
+
+counties_il <- counties(state = "IL", cb = TRUE, progress_bar = FALSE)
+counties_il <- st_transform(counties_il, 4326)
+centroids   <- st_centroid(counties_il)
+coords      <- st_coordinates(centroids)
+
+target_counties <- c(
+  "Adams","Bureau","Carroll","Champaign","Coles","Cook","DeKalb","DuPage",
+  "Grundy","Hancock","Henry","Iroquois","Jo Daviess","Kane","Kankakee",
+  "Lake","LaSalle","Lee","Logan","Macon","Macoupin","Madison","McDonough",
+  "McHenry","McLean","Menard","Ogle","Peoria","Piatt","Pike",
+  "Rock Island","Sangamon","St. Clair","Tazewell","Vermilion",
+  "Washington","Whiteside","Will","Winnebago","Woodford"
+)
+
+df <- data.frame(
+  county = centroids$NAME,
+  lat    = round(coords[, 2], 4),
+  lon    = round(coords[, 1], 4)
+) %>% filter(county %in% target_counties) %>% arrange(county)
+
+# Output directory (same folder as meanQ files)
+out_dir <- params$plot_dir
+
+if (is.null(out_dir) || !dir.exists(out_dir)) {
+  stop("The specified plot output directory does not exist.")
+}
+```
+
+```{r load-data, include=FALSE}
+spp_meta <- all_county_samples %>%
+  filter(Spp == params$species_code) %>%
+  mutate(county = str_remove(County, " County")) %>%
+  left_join(df, by = "county") %>%
+  select(sample = ID, county, lat, lon)
+
+stopifnot(sum(is.na(spp_meta$lat)) == 0)
+
+gl <- gl.read.vcf(params$vcf_path)
+
+stopifnot(all(indNames(gl) %in% spp_meta$sample))
+stopifnot(all(spp_meta$sample %in% indNames(gl)))
+
+pop(gl) <- spp_meta$county[match(indNames(gl), spp_meta$sample)]
+gl@other$latlon <- spp_meta[match(indNames(gl), spp_meta$sample), c("lat", "lon")]
+```
+
+```{r run-and-save-all, include=FALSE}
+# ── 1. PCoA: capture scree as side effect, save to directory ─────────────────
+scree_path <- file.path(out_dir, paste0(params$species_code, "_scree.pdf"))
+pdf(scree_path, width = 5, height = 4.5)
+pcoa <- gl.pcoa(gl)
+dev.off()
+stopifnot(file.exists(scree_path))
+
+# ── 2. PCoA scatter: save to directory + temp file for compiled PDF ───────────
+pcoa_path <- file.path(out_dir, paste0(params$species_code, "_pcoa.pdf"))
+pdf(pcoa_path, width = 5, height = 4.5)
+gl.pcoa.plot(pcoa, gl, xaxis = 1, yaxis = 2, ellipse = TRUE, pop.labels = "pop")
+dev.off()
+stopifnot(file.exists(pcoa_path))
+# temp copy for inclusion in compiled PDF (includegraphics needs a stable path)
+tmp_pcoa <- tempfile(fileext = ".pdf")
+file.copy(pcoa_path, tmp_pcoa)
+
+# ── 3. IBD: save to directory + temp file for compiled PDF ───────────────────
+ibd_path <- file.path(out_dir, paste0(params$species_code, "_ibd.pdf"))
+pdf(ibd_path, width = 5, height = 4.5)
+ibd_result <- gl.ibd(gl)
+dev.off()
+stopifnot(file.exists(ibd_path))
+tmp_ibd <- tempfile(fileext = ".pdf")
+file.copy(ibd_path, tmp_ibd)
+
+# ── 4. fastStructure patchwork: save to directory, NOT in compiled PDF ────────
+fs_path <- file.path(out_dir, paste0(params$species_code, "_faststructure.pdf"))
+
+plot_meanQ <- function(file, k) {
+  qmat           <- read.table(file)
+  colnames(qmat) <- paste0("Cluster", seq_len(ncol(qmat)))
+  qmat$sample    <- spp_meta$sample
+  qmat$county    <- spp_meta$county
+  qmat$county    <- factor(qmat$county, levels = sort(unique(qmat$county)))
+  qmat           <- qmat[order(qmat$county), ]
+  qmat$ind       <- factor(seq_len(nrow(qmat)), levels = seq_len(nrow(qmat)))
+  long <- pivot_longer(qmat, cols = starts_with("Cluster"),
+                       names_to = "cluster", values_to = "q")
+  ggplot(long, aes(x = ind, y = q, fill = cluster)) +
+    geom_col(width = 1) +
+    scale_fill_viridis_d(option = "viridis", direction = -1) +
+    facet_grid(~ county, scales = "free_x", space = "free") +
+    labs(title = paste("K =", k)) +
+    theme_minimal(base_size = 7) +
+    theme(
+      axis.text.x     = element_blank(),
+      axis.ticks.x    = element_blank(),
+      axis.title      = element_blank(),
+      strip.text      = element_text(angle = 55, hjust = 1, size = 5.5),
+      panel.spacing   = unit(0.2, "mm"),
+      legend.position = "none",
+      plot.title      = element_text(size = 7, face = "bold")
+    )
+}
+
+k_vals     <- seq_len(params$k_range)
+sfiles     <- file.path(params$meanQ_dir, paste0("run.", k_vals, ".meanQ"))
+exists_idx <- file.exists(sfiles)
+sfiles     <- sfiles[exists_idx]
+k_vals     <- k_vals[exists_idx]
+
+if (length(sfiles) > 0) {
+  fs_plots <- mapply(plot_meanQ, sfiles, k_vals, SIMPLIFY = FALSE)
+  ggsave(fs_path,
+         plot   = wrap_plots(fs_plots, ncol = 1),
+         width  = 7.5,
+         height = 11)
+}
+
+# ── 5. Compute summary stats ──────────────────────────────────────────────────
+eig        <- pcoa$eig
+total_eig  <- sum(eig[eig > 0])
+n_axes     <- min(5, length(eig))
+pct        <- round(100 * eig[1:n_axes] / total_eig, 2)
+n_ind      <- nInd(gl)
+n_loci     <- nLoc(gl)
+n_counties <- length(unique(pop(gl)))
+mantel     <- ibd_result$mantel
+
+# ── 6. Full IBD table: save to directory as PDF ───────────────────────────────
+ibd_full_path <- file.path(out_dir, paste0(params$species_code, "_ibd_full_table.pdf"))
+
+ibd_full_tbl <- data.frame(
+  Statistic = c("Mantel r", "p-value", "Permutations",
+                "90th pct (null)", "95th pct (null)",
+                "97.5th pct (null)", "99th pct (null)"),
+  Value = c(
+    round(mantel$statistic, 4),
+    round(mantel$signif,    3),
+    mantel$permutations,
+    round(quantile(mantel$perm, 0.90), 4),
+    round(quantile(mantel$perm, 0.95), 4),
+    round(quantile(mantel$perm, 0.975), 4),
+    round(quantile(mantel$perm, 0.99), 4)
+  )
+)
+
+# Render to PDF via a temp Rmd
+ibd_tbl_rmd <- tempfile(fileext = ".Rmd")
+writeLines(c(
+  '---',
+  paste0('title: "IBD Mantel Details - ', params$species_code, '"'),
+  'output:',
+  '  pdf_document:',
+  '    latex_engine: xelatex',
+  'geometry: margin=1in',
+  'header-includes:',
+  '  - \\usepackage{booktabs}',
+  '  - \\pagenumbering{gobble}',
+  '---',
+  '',
+  '```{r, echo=FALSE, results="asis", message=FALSE, warning=FALSE}',
+  'library(knitr); library(kableExtra)',
+  paste0('ibd_full_tbl <- data.frame(',
+         'Statistic = c("Mantel r","p-value","Permutations",',
+         '"90th pct (null)","95th pct (null)","97.5th pct (null)","99th pct (null)"),',
+         'Value = c(',
+         round(mantel$statistic, 4), ',',
+         round(mantel$signif,    3), ',',
+         mantel$permutations,        ',',
+         round(quantile(mantel$perm, 0.90),  4), ',',
+         round(quantile(mantel$perm, 0.95),  4), ',',
+         round(quantile(mantel$perm, 0.975), 4), ',',
+         round(quantile(mantel$perm, 0.99),  4), '))',
+         sep = ""),
+'kable(ibd_full_tbl, booktabs=TRUE, format="latex", ',
+'      col.names=c("Statistic","Value"), align="lr") %>% ', 
+'  kable_styling(full_width=FALSE, font_size=11)',
+  '```'
+), ibd_tbl_rmd)
+
+rmarkdown::render(ibd_tbl_rmd,
+                  output_file = ibd_full_path,
+                  quiet       = TRUE) #was true
+```
+
+```{r summary-table, results='asis'}
+# Build axis variance rows for all axes (no duplicates -- all go here)
+axis_rows    <- paste0("PCoA Axis ", seq_along(pct), " variance")
+axis_results <- paste0(pct, "%")
+
+summary_tbl <- data.frame(
+  Analysis = c(
+    "Individuals",
+    "SNP loci (post-filter)",
+    "Counties sampled",
+    "Best K (fastStructure / chooseK.py)",
+    axis_rows,
+    "IBD Mantel r",
+    "IBD p-value"
+  ),
+  Result = c(
+    n_ind,
+    n_loci,
+    n_counties,
+    params$best_k,
+    axis_results,
+    round(mantel$statistic, 4),
+    round(mantel$signif,    3)
+  )
+)
+
+kable(summary_tbl, booktabs = TRUE, format = "latex",
+      col.names = c("", ""),
+      align = "lr", caption = NULL, linesep = "") %>%
+ kable_styling(full_width = FALSE,
+              font_size = 9,
+              position = "left") %>%
+  column_spec(1, width = "7cm") %>%
+  column_spec(2, width = "3cm")
+```
+
+\vspace{0.8em}
+
+\noindent
+\begin{minipage}[t]{0.54\textwidth}
+  \centering
+  \textbf{\small PCoA — Axes 1 \& 2}\\[0.3em]
+  \includegraphics[width=\linewidth]{`r tmp_pcoa`}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.44\textwidth}
+  \centering
+  \textbf{\small Isolation by Distance}\\[0.3em]
+  \includegraphics[width=\linewidth]{`r tmp_ibd`}
+\end{minipage}

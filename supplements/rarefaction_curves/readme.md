@@ -1,1 +1,1 @@
-Because MYSE could not reach 100 unique replicates (x=100) the associated rarefaction curve is zoomed in to better show detail 
+Because MYSE could not reach 100 unique replicates (x=100) the associated rarefaction curve is zoomed in to better show detail. Additionally, the most ideal N was initially selected as n=7, however, to allow for additional unique sampling replicates it was later changed to n=6. 

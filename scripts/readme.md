@@ -1,8 +1,7 @@
 These scripts perform the genomic diversity and spatial structure analyses described in the associated manuscript. The scripts are intended to be run in the following order, with the spatial structure analyses performed separately from the genomic diversity workflow.
 
-## ------------------
+
 ## 1. vcf_screener.R
-## ------------------
 This script takes the vcf output files from Stacks Populations and performs two main duties. A) It allows users to interactively filter the datasets for missing data, ultimately creating cleaned genotype matrices for each species that will be input into the genomic_diversity_analysis.R script. B) It performs rarefaction testing to determine the ideal downsampling size ("Best N") for each species. 
 
 REQUIRED INPUT FILES:

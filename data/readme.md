@@ -1,1 +1,1 @@
-populate this
+This dataset includes the minimally filtered VCF files used as inputs for vcf_screener.R for each species. Raw unfiltered fasta files are in the process of review with the Illinois Data Repository, and I will append the corresponding accession number and link as soon as they become available. 

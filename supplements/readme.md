@@ -17,3 +17,7 @@ Included supplemental results:
  - Curves were generated for each species testing:
   - Best N: adding additional individuals and recalculating expected heterozygosity
   - Best X: adding additional replicates at a given Best N to assess if 100 replicates (x=100) are sufficient to reach a fairly stable estimate 
+
+ ## Alternative Sampling Strategy Patchwork Plots
+ - The only sampling strategy presented as a patchwork for all metrics showing change over time was Best N
+ - Here we present the corresponding plots for other sampling strategies (All Available, Max Equal, N_5)

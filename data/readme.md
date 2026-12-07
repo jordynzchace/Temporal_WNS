@@ -6,3 +6,7 @@
 
 ## Inputs for genomic_diversity_analysis.R
 - The cleaned genotype matrices for two types of analysis (het-path and ar-path) produced in vcf_screener.R used as inputs for genomic_diversity_analysis.R
+
+## Metadata
+- all_species_by_year.csv: all species combined including Species, ID, Year
+- all_county_samples.csv: all species combined including County, Year, PRE/POST, Spp, population, Included in Het-path, Included in AR-path
